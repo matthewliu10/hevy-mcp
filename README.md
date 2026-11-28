@@ -1,6 +1,6 @@
 # Hevy MCP
 
-Read completed Hevy workouts, edit saved routines, and create custom exercises through Codex.
+Read completed Hevy workouts, create and edit saved routines, and create custom exercises through Codex.
 
 ## For the user
 
@@ -47,6 +47,7 @@ Credentials and tokens stay in `~/.config/hevy-mcp/`, outside the repo. Never co
 | `get_routine` | `routine_id`; returns the routine and revision |
 | `search_exercises` | `query`, `limit=20` |
 | `create_custom_exercise` | `title`, `exercise_type`, `equipment_category`, `muscle_group`, optional `other_muscles` |
+| `create_routine` | `title`, `exercises`, optional `folder_id`, `notes`, `dry_run=false` |
 | `update_routine` | `routine_id`, `expected_revision`, optional `title`, `folder_id`, `operations`, `dry_run=false` |
 
 Read a routine before editing and pass its revision to `update_routine`. Use `dry_run: true` to preview. Weights are kg; indices are zero-based. [Detailed API notes](docs/API.md).

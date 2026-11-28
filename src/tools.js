@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Store } from './storage.js';
 import { HevyClient } from './client.js';
-import { operationSchema, revision, unwrapRoutine, updateRoutine } from './routines.js';
+import { createRoutine, createRoutineSchema, operationSchema, revision, unwrapRoutine, updateRoutine } from './routines.js';
 
 const page = z.number().int().min(1).default(1);
 const pageSize = z.number().int().min(1).max(10).default(10);
@@ -140,6 +140,13 @@ export function createTools(client = new HevyClient(), store = new Store()) {
           exerciseCache = undefined;
         }
       },
+    },
+    {
+      name: 'create_routine',
+      description: 'Create a saved Hevy routine. Requires modify-routine. Provide exercises in order, using template IDs from search_exercises. Supports exercise notes, rest timers, supersets, sets, reps, rep ranges, weights, distance and duration. Weights are kg. folder_id defaults to null for My Routines. dry_run=true previews without saving. Returns the created routine and revision for later edits. Creation is not idempotent. After an uncertain response, list routines before retrying to avoid duplicates.',
+      schema: createRoutineSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      run: args => createRoutine(client, args),
     },
     {
       name: 'update_routine',

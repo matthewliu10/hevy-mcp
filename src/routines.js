@@ -21,6 +21,21 @@ export const exerciseSchema = z.object({
   sets: z.array(setSchema),
 }).strict();
 
+const createSetSchema = setSchema.extend({
+  rep_range: z.object({
+    start: z.number().finite().nonnegative(),
+    end: z.number().finite().nonnegative(),
+  }).strict().nullable().optional(),
+});
+
+export const createRoutineSchema = z.object({
+  title: z.string().trim().min(1),
+  folder_id: nullableInteger.default(null),
+  notes: z.string().optional(),
+  exercises: z.array(exerciseSchema.extend({ sets: z.array(createSetSchema) })),
+  dry_run: z.boolean().default(false),
+}).strict();
+
 const index = z.number().int().nonnegative();
 const target = {
   exercise_index: index,
@@ -106,8 +121,13 @@ export function applyChanges(routine, changes) {
         break;
     }
   }
-  // Validate the whole outgoing payload, including fields copied from the API.
-  for (const exercise of result.exercises) {
+  validateExercises(result.exercises);
+  return result;
+}
+
+// Validate both new routines and edits, including fields copied from the API.
+function validateExercises(exercises) {
+  for (const exercise of exercises) {
     exerciseSchema.parse(exercise);
     for (const set of exercise.sets) {
       const range = set.rep_range;
@@ -117,7 +137,17 @@ export function applyChanges(routine, changes) {
       }
     }
   }
-  return result;
+}
+
+export async function createRoutine(client, input) {
+  const { dry_run, ...routine } = createRoutineSchema.parse(input);
+  validateExercises(routine.exercises);
+  if (dry_run) return { saved: false, proposed: routine };
+  const response = await client.request('routines', { method: 'POST', body: { routine } });
+  let saved;
+  try { saved = unwrapRoutine(response); }
+  catch { throw new Error('Hevy returned an unexpected creation response. The routine may have been created. List routines before retrying.'); }
+  return { saved: true, routine: saved, revision: revision(saved) };
 }
 
 export async function updateRoutine(client, store, input) {

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Store } from '../src/storage.js';
 import { Auth, validateRedirect, receiveCode } from '../src/auth.js';
 import { HevyClient } from '../src/client.js';
-import { applyChanges, revision, updateRoutine } from '../src/routines.js';
+import { applyChanges, revision, updateRoutine, writableRoutine } from '../src/routines.js';
 import { createTools } from '../src/tools.js';
 import { createServer } from '../src/server.js';
 import { createServer as createHttpServer } from 'node:http';
@@ -224,7 +224,68 @@ test('custom exercise failures report scope, account limits, and uncertain creat
   assert.equal(attempts, 1);
 });
 
-test('MCP client discovers eight tools and exercises summary/full data and error handling', async t => {
+test('routine creation previews and saves complete exercise data through MCP, rejecting invalid sets', async t => {
+  const requests = [];
+  const server = createServer(createTools({ request: async (path, options) => {
+    requests.push({ path, options });
+    return { routine: { id: 'new-routine', ...options.body.routine } };
+  } }));
+  const client = new Client({ name: 'routine-creation-test', version: '1' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  t.after(async () => { await client.close(); await server.close(); });
+  const { tools } = await client.listTools();
+  const annotations = tools.find(tool => tool.name === 'create_routine').annotations;
+  assert.equal(annotations.readOnlyHint, false);
+  assert.equal(annotations.idempotentHint, false);
+  const input = {
+    title: ' Upper A ', notes: 'Focus on controlled movement.',
+    exercises: writableRoutine(fixture()).exercises,
+  };
+  input.exercises[0].superset_id = 1;
+  input.exercises[1].superset_id = 1;
+  const expected = { ...input, title: 'Upper A', folder_id: null };
+  const preview = await client.callTool({ name: 'create_routine', arguments: { ...input, dry_run: true } });
+  assert.deepEqual(preview.structuredContent, { saved: false, proposed: expected });
+  assert.equal(requests.length, 0);
+  const result = await client.callTool({ name: 'create_routine', arguments: input });
+  const saved = { id: 'new-routine', ...expected };
+  assert.deepEqual(result.structuredContent, { saved: true, routine: saved, revision: revision(saved) });
+  assert.deepEqual(requests, [{ path: 'routines', options: { method: 'POST', body: { routine: expected } } }]);
+  const invalidInputs = [
+    { ...input, title: ' ' },
+    { ...input, exercises: [{ exercise_template_id: '', sets: [] }] },
+    { ...input, exercises: [{ exercise_template_id: 'BENCH', rest_seconds: -1, sets: [] }] },
+    { ...input, exercises: [{ exercise_template_id: 'BENCH', sets: [{ type: 'normal', rep_range: { start: 12, end: 8 } }] }] },
+    { ...input, exercises: [{ exercise_template_id: 'BENCH', sets: [{ type: 'normal', reps: 10, rep_range: { start: 8, end: 12 } }] }] },
+    { ...input, exercises: [{ exercise_template_id: 'BENCH', sets: [{ type: 'normal', rep_range: { start: null, end: 12 } }] }] },
+  ];
+  for (const invalid of invalidInputs) {
+    const response = await client.callTool({ name: 'create_routine', arguments: invalid });
+    assert.equal(response.isError, true);
+  }
+  assert.equal(requests.length, 1);
+});
+
+test('routine creation errors distinguish permissions, account limits and uncertain writes without retries', async () => {
+  const auth = { accessToken: async () => 'access' };
+  const denied = new HevyClient(auth, async () => new Response('', { status: 403 }));
+  await assert.rejects(denied.request('routines', { method: 'POST', body: {} }), /modify-routine.*four/);
+  for (const fetcher of [
+    async () => { throw new Error('Network failure'); },
+    async () => new Response('Unavailable', { status: 503 }),
+    async () => new Response('Not JSON', { status: 201 }),
+  ]) {
+    let attempts = 0;
+    const client = new HevyClient(auth, async (...args) => { attempts++; return fetcher(...args); });
+    await assert.rejects(client.request('routines', { method: 'POST', body: {} }), /routine may have been created\. List routines before retrying/);
+    assert.equal(attempts, 1);
+  }
+  const tool = createTools({ request: async () => ({ routine: null }) }).find(tool => tool.name === 'create_routine');
+  await assert.rejects(tool.run({ title: 'Upper A', exercises: [] }), /routine may have been created\. List routines before retrying/);
+});
+
+test('MCP client discovers nine tools and exercises summary/full data and error handling', async t => {
   const workout = { ...fixture(), start_time: '2026-11-27T10:00:00Z', end_time: '2026-11-27T11:00:00Z', routine_id: 'routine-1' };
   const requests = [];
   const tools = createTools({ request: async (path, options) => {
@@ -238,7 +299,7 @@ test('MCP client discovers eight tools and exercises summary/full data and error
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   t.after(async () => { await client.close(); await server.close(); });
   const list = await client.listTools();
-  assert.equal(list.tools.length, 8);
+  assert.equal(list.tools.length, 9);
   assert.equal(list.tools.find(tool => tool.name === 'update_routine').annotations.readOnlyHint, false);
   const summary = await client.callTool({ name: 'list_workouts', arguments: {} });
   assert.equal(summary.structuredContent.page_count, 3);
@@ -258,7 +319,7 @@ test('real stdio MCP process starts and lists tools without credentials or stdou
   const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../src/server.js', import.meta.url))], stderr: 'pipe' });
   await client.connect(transport);
   t.after(() => client.close());
-  assert.equal((await client.listTools()).tools.length, 8);
+  assert.equal((await client.listTools()).tools.length, 9);
 });
 
 test('OAuth callback rejects incorrect state and accepts a matching callback', async () => {
