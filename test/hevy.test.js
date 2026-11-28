@@ -139,7 +139,92 @@ test('exercise search loads all pages, matches name words, and reuses cache', as
   assert.deepEqual(calls, [1, 2]);
 });
 
-test('MCP client discovers seven tools and exercises summary/full data and error handling', async t => {
+const customExercise = {
+  title: 'Cable Y Raise', exercise_type: 'weight_reps',
+  equipment_category: 'machine', muscle_group: 'shoulders',
+};
+
+test('custom exercise creation works through MCP and validates inputs before sending', async t => {
+  const requests = [];
+  const server = createServer(createTools({ request: async (path, options) => {
+    requests.push({ path, options });
+    return { id: 123 };
+  } }));
+  const client = new Client({ name: 'creation-test', version: '1' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  t.after(async () => { await client.close(); await server.close(); });
+  const { tools } = await client.listTools();
+  const annotations = tools.find(tool => tool.name === 'create_custom_exercise').annotations;
+  assert.equal(annotations.readOnlyHint, false);
+  assert.equal(annotations.idempotentHint, false);
+  const result = await client.callTool({ name: 'create_custom_exercise', arguments: { ...customExercise, title: ' Cable Y Raise ' } });
+  assert.deepEqual(result.structuredContent, { id: 123 });
+  assert.deepEqual(requests, [{ path: 'exercise_templates', options: {
+    method: 'POST', body: { exercise: { ...customExercise, other_muscles: [] } },
+  } }]);
+  for (const overrides of [{ title: ' ' }, { exercise_type: 'invalid' }, { equipment_category: 'cable' }, { other_muscles: ['invalid'] }]) {
+    const invalid = await client.callTool({ name: 'create_custom_exercise', arguments: { ...customExercise, ...overrides } });
+    assert.equal(invalid.isError, true);
+  }
+  assert.equal(requests.length, 1);
+});
+
+test('creation refreshes cached search results, including after an uncertain write', async () => {
+  const catalog = [{ id: 'existing', title: 'Bench Press' }];
+  let reads = 0;
+  let uncertain = false;
+  const tools = createTools({ request: async (_path, options) => {
+    if (options?.method === 'POST') {
+      catalog.push({ id: String(catalog.length), title: options.body.exercise.title });
+      if (uncertain) throw new Error('The exercise may have been created');
+      return { id: catalog.length - 1 };
+    }
+    reads++;
+    return { page_count: 1, exercise_templates: structuredClone(catalog) };
+  } });
+  const search = tools.find(tool => tool.name === 'search_exercises');
+  const create = tools.find(tool => tool.name === 'create_custom_exercise');
+  assert.equal((await search.run({ query: 'raise', limit: 20 })).total_matches, 0);
+  await create.run(create.schema.parse({ ...customExercise, other_muscles: ['traps'] }));
+  assert.equal((await search.run({ query: 'raise', limit: 20 })).total_matches, 1);
+  uncertain = true;
+  await assert.rejects(create.run(create.schema.parse({ ...customExercise, title: 'Another Raise' })), /may have been created/);
+  assert.equal((await search.run({ query: 'raise', limit: 20 })).total_matches, 2);
+  assert.equal(reads, 3);
+});
+
+test('a catalog read started before creation cannot overwrite the refreshed catalog', async () => {
+  let releaseOldRead;
+  const oldRead = new Promise(resolve => { releaseOldRead = resolve; });
+  let reads = 0;
+  const tools = createTools({ request: async (_path, options) => {
+    if (options?.method === 'POST') return { id: 123 };
+    if (++reads === 1) return oldRead;
+    return { page_count: 1, exercise_templates: [{ id: '123', title: customExercise.title }] };
+  } });
+  const search = tools.find(tool => tool.name === 'search_exercises');
+  const create = tools.find(tool => tool.name === 'create_custom_exercise');
+  const staleSearch = search.run({ query: 'raise', limit: 20 });
+  await create.run(create.schema.parse(customExercise));
+  assert.equal((await search.run({ query: 'raise', limit: 20 })).total_matches, 1);
+  releaseOldRead({ page_count: 1, exercise_templates: [] });
+  await staleSearch;
+  assert.equal((await search.run({ query: 'raise', limit: 20 })).total_matches, 1);
+  assert.equal(reads, 2);
+});
+
+test('custom exercise failures report scope, account limits, and uncertain creation without retries', async () => {
+  const auth = { accessToken: async () => 'access' };
+  const denied = new HevyClient(auth, async () => new Response('', { status: 403 }));
+  await assert.rejects(denied.request('exercise_templates', { method: 'POST', body: {} }), /modify-exercise.*seven/);
+  let attempts = 0;
+  const failed = new HevyClient(auth, async () => { attempts++; throw new Error('Network failure'); });
+  await assert.rejects(failed.request('exercise_templates', { method: 'POST', body: {} }), /may have been created; search exercises/);
+  assert.equal(attempts, 1);
+});
+
+test('MCP client discovers eight tools and exercises summary/full data and error handling', async t => {
   const workout = { ...fixture(), start_time: '2026-11-27T10:00:00Z', end_time: '2026-11-27T11:00:00Z', routine_id: 'routine-1' };
   const requests = [];
   const tools = createTools({ request: async (path, options) => {
@@ -153,7 +238,7 @@ test('MCP client discovers seven tools and exercises summary/full data and error
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   t.after(async () => { await client.close(); await server.close(); });
   const list = await client.listTools();
-  assert.equal(list.tools.length, 7);
+  assert.equal(list.tools.length, 8);
   assert.equal(list.tools.find(tool => tool.name === 'update_routine').annotations.readOnlyHint, false);
   const summary = await client.callTool({ name: 'list_workouts', arguments: {} });
   assert.equal(summary.structuredContent.page_count, 3);
@@ -173,7 +258,7 @@ test('real stdio MCP process starts and lists tools without credentials or stdou
   const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../src/server.js', import.meta.url))], stderr: 'pipe' });
   await client.connect(transport);
   t.after(() => client.close());
-  assert.equal((await client.listTools()).tools.length, 7);
+  assert.equal((await client.listTools()).tools.length, 8);
 });
 
 test('OAuth callback rejects incorrect state and accepts a matching callback', async () => {

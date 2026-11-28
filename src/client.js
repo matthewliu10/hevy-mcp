@@ -4,6 +4,10 @@ export class HevyClient {
   constructor(auth = new Auth(), fetcher = fetch) { this.auth = auth; this.fetcher = fetcher; }
 
   async request(path, { method = 'GET', query = {}, body } = {}) {
+    const creatingExercise = method === 'POST' && path === 'exercise_templates';
+    const uncertainWrite = creatingExercise
+      ? 'The exercise may have been created; search exercises before retrying.'
+      : 'The edit may have succeeded; read the routine before retrying.';
     const url = new URL(`https://api.hevyapp.com/v1/${path}`);
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
@@ -20,15 +24,17 @@ export class HevyClient {
         });
       } catch {
         throw new Error(method === 'GET' ? 'Unable to reach Hevy. Try again later.'
-          : 'Hevy did not return a response. The edit may have succeeded; read the routine before retrying.');
+          : `Hevy did not return a response. ${uncertainWrite}`);
       }
       if (response.status === 401 && attempt === 0) {
         token = await this.auth.accessToken(token); continue;
       }
       if (response.status === 429) throw new Error('Hevy rate limit reached. Wait up to five minutes before retrying; Hevy provides no Retry-After header.');
-      if (response.status === 403) throw new Error('Hevy denied access. Check that the OAuth app has read-workout, modify-routine, and read-exercise scopes, then reconnect if needed.');
+      if (response.status === 403) throw new Error(creatingExercise
+        ? 'Hevy denied custom exercise creation. Check the modify-exercise OAuth scope and reconnect if needed. Free accounts are limited to seven custom exercises.'
+        : 'Hevy denied access. Check that the OAuth app has read-workout, modify-routine, and read-exercise (or modify-exercise) scopes, then reconnect if needed.');
       if (response.status === 404) throw new Error('Hevy could not find that item on the connected account.');
-      if (!response.ok) throw new Error(`Hevy returned HTTP ${response.status}.${method !== 'GET' ? ' Read the routine before retrying the edit.' : ''}`);
+      if (!response.ok) throw new Error(`Hevy returned HTTP ${response.status}.${method !== 'GET' ? ` ${uncertainWrite}` : ''}`);
       return response.json();
     }
   }

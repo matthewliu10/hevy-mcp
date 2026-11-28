@@ -9,6 +9,11 @@ const detail = z.enum(['summary', 'full']).default('summary');
 const id = z.string().min(1).max(200);
 const date = z.iso.datetime({ offset: true });
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+const muscleGroup = z.enum([
+  'abdominals', 'shoulders', 'biceps', 'triceps', 'forearms', 'quadriceps',
+  'hamstrings', 'calves', 'glutes', 'abductors', 'adductors', 'lats',
+  'upper_back', 'traps', 'lower_back', 'chest', 'cardio', 'neck', 'full_body', 'other',
+]);
 
 export function summarizeWorkout(workout) {
   const duration = (Date.parse(workout.end_time) - Date.parse(workout.start_time)) / 1000;
@@ -26,10 +31,12 @@ export function summarizeWorkout(workout) {
 export function createTools(client = new HevyClient(), store = new Store()) {
   let exerciseCache;
   let loadingExercises;
+  let catalogVersion = 0;
   async function exercises() {
     if (exerciseCache && exerciseCache.expires > Date.now()) return exerciseCache.items;
-    if (!loadingExercises) {
-      loadingExercises = (async () => {
+    if (!loadingExercises || loadingExercises.version !== catalogVersion) {
+      const version = catalogVersion;
+      const promise = (async () => {
         const items = [];
         let pageNumber = 1;
         let pageCount = 1;
@@ -43,11 +50,14 @@ export function createTools(client = new HevyClient(), store = new Store()) {
           if (pageCount > 100) throw new Error('Exercise catalog exceeds the supported 10,000 entries.');
           pageNumber++;
         } while (pageNumber <= pageCount);
-        exerciseCache = { items, expires: Date.now() + 15 * 60_000 };
+        if (version === catalogVersion) exerciseCache = { items, expires: Date.now() + 15 * 60_000 };
         return items;
-      })().finally(() => { loadingExercises = null; });
+      })().finally(() => {
+        if (loadingExercises?.version === version) loadingExercises = null;
+      });
+      loadingExercises = { version, promise };
     }
-    return loadingExercises;
+    return loadingExercises.promise;
   }
   return [
     {
@@ -101,6 +111,34 @@ export function createTools(client = new HevyClient(), store = new Store()) {
         const words = args.query.toLowerCase().split(/\s+/);
         const matches = (await exercises()).filter(exercise => words.every(word => exercise.title.toLowerCase().includes(word)));
         return { total_matches: matches.length, truncated: matches.length > args.limit, exercises: matches.slice(0, args.limit) };
+      },
+    },
+    {
+      name: 'create_custom_exercise',
+      description: 'Create a custom Hevy exercise template. Requires the modify-exercise OAuth scope. Returns the new exercise ID. Exercise type determines the metrics Hevy records. Creation cannot be undone or edited through the documented API. Search existing exercises before creating to avoid duplicates; do not repeat an uncertain request without checking search_exercises.',
+      schema: z.object({
+        title: z.string().trim().min(1),
+        exercise_type: z.enum([
+          'weight_reps', 'reps_only', 'bodyweight_reps', 'bodyweight_assisted_reps',
+          'duration', 'weight_duration', 'distance_duration', 'short_distance_weight',
+        ]),
+        equipment_category: z.enum([
+          'none', 'barbell', 'dumbbell', 'kettlebell', 'machine', 'plate',
+          'resistance_band', 'suspension', 'other',
+        ]),
+        muscle_group: muscleGroup,
+        other_muscles: z.array(muscleGroup).default([]),
+      }).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      run: async args => {
+        try {
+          return await client.request('exercise_templates', { method: 'POST', body: { exercise: args } });
+        } finally {
+          // An uncertain POST may have created the exercise too. In-flight reads
+          // from before creation must not repopulate the current catalog cache.
+          catalogVersion++;
+          exerciseCache = undefined;
+        }
       },
     },
     {

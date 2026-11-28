@@ -1,6 +1,6 @@
 # Hevy MCP
 
-Read completed Hevy workouts and edit saved routines through Codex.
+Read completed Hevy workouts, edit saved routines, and create custom exercises through Codex.
 
 ## For the user
 
@@ -11,7 +11,7 @@ Read completed Hevy workouts and edit saved routines through Codex.
    | --- | --- |
    | Name | Any name, e.g. `My Hevy MCP` |
    | Redirect URL | `http://localhost:8765/callback` |
-   | Scopes | `read-workout`, `modify-routine`, `read-exercise` |
+   | Scopes | `read-workout`, `modify-routine`, `modify-exercise` (includes exercise reads) |
 
 3. In the file Codex opened, fill in `client_id` and `client_secret`. Leave `redirect_uri` unchanged, save, and tell Codex **“Saved, continue.”** Don’t paste the secret into chat.
 4. Approve access on the Hevy page Codex opens. Codex finishes setup and checks the connection.
@@ -46,6 +46,9 @@ Credentials and tokens stay in `~/.config/hevy-mcp/`, outside the repo. Never co
 | `list_routines` | `page=1`, `page_size=10`, `detail="summary"` or `"full"` |
 | `get_routine` | `routine_id`; returns the routine and revision |
 | `search_exercises` | `query`, `limit=20` |
+| `create_custom_exercise` | `title`, `exercise_type`, `equipment_category`, `muscle_group`, optional `other_muscles` |
 | `update_routine` | `routine_id`, `expected_revision`, optional `title`, `folder_id`, `operations`, `dry_run=false` |
 
 Read a routine before editing and pass its revision to `update_routine`. Use `dry_run: true` to preview. Weights are kg; indices are zero-based. [Detailed API notes](docs/API.md).
+
+Existing OAuth apps need `modify-exercise` and a new login to use custom exercise creation. Search before creating to avoid duplicates. Hevy's documented API cannot edit or delete custom exercises.
