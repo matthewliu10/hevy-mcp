@@ -1,25 +1,38 @@
 # Hevy MCP
 
-Let Codex read your completed Hevy workouts and edit your saved routines. Requires Node.js 22+.
+Read completed Hevy workouts and edit saved routines through Codex.
 
-## Setup
+## For the user
 
-1. Give Codex this repo and ask it to install the server, copy `credentials.example.json` to `~/.config/hevy-mcp/credentials.json`, and open that file in your editor.
-2. Create an [Hevy OAuth app](https://developers.hevy.com/apps) with redirect URL `http://localhost:8765/callback` and scopes `read-workout`, `modify-routine`, `read-exercise`.
-3. Paste the app’s client ID and secret into the empty values in `credentials.json`, then save. Leave the redirect URL unchanged. You edit this file yourself; don’t paste the secret into chat.
-4. Tell Codex you’ve saved it. Codex runs login; approve access on the Hevy page that opens. Codex then verifies the connection and registers the server.
+1. Give Codex this repo and say **“Set up Hevy MCP for me. Follow the README.”** Codex handles installation and opens a credentials file for you.
+2. Create an [Hevy OAuth app](https://developers.hevy.com/apps) using these settings:
 
-After setup, Codex starts the server automatically and reuses the saved login.
+   | Setting | Value |
+   | --- | --- |
+   | Name | Any name, e.g. `My Hevy MCP` |
+   | Redirect URL | `http://localhost:8765/callback` |
+   | Scopes | `read-workout`, `modify-routine`, `read-exercise` |
+
+3. In the file Codex opened, fill in `client_id` and `client_secret`. Leave `redirect_uri` unchanged, save, and tell Codex **“Saved, continue.”** Don’t paste the secret into chat.
+4. Approve access on the Hevy page Codex opens. Codex finishes setup and checks the connection.
+
+No terminal commands needed from you. Future sessions reuse the saved login.
 
 ## For Codex
 
-Run `npm ci --ignore-scripts`. Create the credentials directory with mode `0700` and copy the empty template with file mode `0600`; preserve any existing credentials. Open the file in the user’s editor and wait for them to save it. Do not run the interactive `npm run setup` on their behalf or print credentials or tokens.
+Execute these steps for the user:
 
-Once saved, run `npm run login` and `npm run status`, then register:
+1. Clone this repo if needed. Check for Node.js 22+ and run `npm ci --ignore-scripts` in the repo.
+2. Create `~/.config/hevy-mcp/` with mode `0700`. Copy `credentials.example.json` to `~/.config/hevy-mcp/credentials.json` with mode `0600`, preserving any existing credentials. Open it in the user’s editor.
+3. Tell the user the file is ready and point them to **For the user** above. **Wait for them to confirm they saved it.** Do not run the interactive `npm run setup`, request secrets in chat, or print credential/token values.
+4. After their confirmation, run `npm run login`. Keep the process running while they approve access in their browser; on platforms where the browser doesn’t open automatically, open the authorization URL printed by the command. Wait for the terminal to confirm connection.
+5. Run `npm run status` to verify access. Register the server using absolute paths:
 
-```sh
-codex mcp add hevy -- <absolute-node-path> <absolute-path-to-repo>/src/server.js
-```
+   ```sh
+   codex mcp add hevy -- <absolute-node-path> <absolute-path-to-repo>/src/server.js
+   ```
+
+6. Verify the registration with `codex mcp get hevy` and tell the user setup is complete. Codex manages starting the server; tokens refresh automatically.
 
 Credentials and tokens stay in `~/.config/hevy-mcp/`, outside the repo. Never commit them.
 
