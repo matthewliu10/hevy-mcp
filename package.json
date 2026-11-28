@@ -1,0 +1,19 @@
+{
+  "name": "hevy-personal-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal Hevy MCP server: read completed workouts and edit saved routines using OAuth.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "setup": "node src/cli.js setup",
+    "login": "node src/cli.js login",
+    "status": "node src/cli.js status",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "^4.0.0"
+  }
+}
